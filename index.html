@@ -2,177 +2,148 @@
 <html lang="fr">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-    <title>Simulateur de Marche Métrique 3D</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulation de Marche 3D</title>
     <style>
         body {
             margin: 0;
-            padding: 0;
             overflow: hidden;
+            font-family: Arial, sans-serif;
             background-color: #000;
-            font-family: sans-serif;
         }
         #canvas-container {
             width: 100vw;
             height: 100vh;
         }
-        /* Écran de démarrage obligatoire pour les permissions mobiles */
-        #overlay {
+        /* Style de l'écran de démarrage */
+        #start-overlay {
             position: absolute;
-            top: 0; left: 0; width: 100%; height: 100%;
-            background: rgba(0,0,0,0,85);
-            color: white;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.85);
             display: flex;
-            flex-direction: column;
             justify-content: center;
             align-items: center;
-            z-index: 10;
-            text-align: center;
-            padding: 20px;
-            box-sizing: border-box;
+            z-index: 9999;
+            transition: opacity 0.5s ease;
         }
-        button {
-            padding: 15px 30px;
-            font-size: 18px;
-            border: none;
-            border-radius: 25px;
-            background-color: #27ae60;
-            color: white;
-            cursor: pointer;
+        #start-btn {
+            padding: 20px 40px;
+            font-size: 24px;
             font-weight: bold;
-            margin-top: 20px;
-            box-shadow: 0 4px 15px rgba(39, 174, 96, 0.4);
+            color: #fff;
+            background-color: #28a745;
+            border: none;
+            border-radius: 10px;
+            cursor: pointer;
+            box-shadow: 0 4px 15px rgba(40, 167, 69, 0.4);
+            transition: transform 0.2s, background-color 0.2s;
         }
-        #hud {
-            position: absolute;
-            top: 20px;
-            left: 20px;
-            color: white;
-            text-shadow: 1px 1px 3px black;
-            font-size: 16px;
-            pointer-events: none;
+        #start-btn:hover {
+            background-color: #218838;
+            transform: scale(1.05);
+        }
+        #start-btn:active {
+            transform: scale(0.95);
         }
     </style>
-    <!-- Importation de Three.js depuis un CDN fiable -->
+    <!-- Chargement de Three.js via CDN -->
     <script src="https://cloudflare.com"></script>
 </head>
 <body>
 
-    <div id="overlay">
-        <h2>Simulateur de Marche Immersif</h2>
-        <p>Pour lier l'avancement virtuel à vos pas réels, l'application requiert l'accès à l'accéléromètre.</p>
+    <!-- Écran d'accueil -->
+    <div id="start-overlay">
         <button id="start-btn">DÉMARRER LA MARCHE</button>
     </div>
 
-    <div id="hud">
-        Distance : <span id="dist-val">0.0</span> m<br>
-        Vitesse approx : <span id="speed-val">0.0</span> km/h
-    </div>
-
+    <!-- Conteneur de la scène 3D -->
     <div id="canvas-container"></div>
 
     <script>
-        // ==========================================
-        // 1. CONFIGURATION DU CAHIER DES CHARGES
-        // ==========================================
+        // CONFIGURATION GLOBALE
         const CONFIG = {
-            heightmapUrl: 'heightmap.png',
             satelliteUrl: 'satellite.jpg',
+            heightmapUrl: 'heightmap.png',
             geojsonUrl: 'parcours.geojson',
-            
-            // Dimensions réelles de l'emprise géographique de vos images (en mètres)
-            terrainLargeurX: 1000, 
-            terrainLongueurZ: 1000, 
-            altitudeMaxY: 120, // Altitude en mètres correspondant au blanc pur (255) du MNT
-            
-            // Coordonnées UTM de l'origine (le pixel inférieur gauche [Sud-Ouest] de vos images)
-            // Indispensable pour recaler le GeoJSON métrique par rapport au terrain 3D
-            utmOrigineX: 600000,
-            utmOrigineY: 5000000,
-            
-            // Sensibilité de détection des pas (seuil de secousse de l'accéléromètre)
-            seuilPas: 11.5, // En m/s², ajuster selon la sensibilité désirée
-            taillePasMetres: 0.75 // Distance réelle ajoutée à chaque pas détecté
+            terrainLargeurX: 1000,
+            terrainLongueurZ: 1000,
+            altitudeMaxY: 100
         };
 
-        // Variables globales du jeu
-        let scene, camera, renderer, avatar, terrainMesh;
-        let pointsParcours = []; // Contiendrait les points convertis en mètres Three.js
-        let indexCibleParcours = 1;
-        let progressionMetres = 0;
-        let distanceParcourueTotale = 0;
-        
-        // Logique de l'accéléromètre
-        let autoriseAcceleration = false;
-        let dernierPasTemps = 0;
+        // VARIABLES GLOBALES THREE.JS
+        let scene, camera, renderer, terrainMesh, avatarMesh;
+        let pointsParcours = [];
+        let indexPositionActuelle = 0;
+        let estEnMarche = false;
 
-        // Position logique de l'avatar dans l'espace 3D
-        let positionAvatar3D = new THREE.Vector3(0, 0, 0);
-
-        // ==========================================
-        // 2. INITIALISATION DU MOTEUR 3D (THREE.JS)
-        // ==========================================
-        function initThree() {
+        // 1. INITIALISATION DE LA SCÈNE
+        function init() {
             const container = document.getElementById('canvas-container');
             
+            // Scène
             scene = new THREE.Scene();
-            scene.background = new THREE.Color(0xa0b0d0); // Couleur du ciel de base
-            scene.fog = new THREE.FogExp2(0xa0b0d0, 0.005); // Brouillard lointain pour masquer la coupure
+            scene.background = new THREE.Color(0xa0a0a0);
+            scene.fog = new THREE.FogExp2(0xa0a0a0, 0.002);
 
-            // Caméra avec un FOV naturel de 65° pour limiter la distorsion sur mobile
-            camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 2000);
+            // Caméra
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 1, 2000);
+            camera.position.set(0, 50, 100);
 
-            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
-            renderer.setSize(window.innerWidth, window.innerHeight);
-            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); // Limite à 2x pour la batterie du mobile
-            renderer.shadowMap.enabled = true;
-            container.appendChild(renderer.domElement);
+            // Lumières
+            const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 0.6);
+            hemiLight.position.set(0, 200, 0);
+            scene.add(hemiLight);
 
-            // Lumières : Soleil à 45° (Biais latéral pour donner du relief et de belles ombres)
-            const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
-            dirLight.position.set(500, 600, 300);
+            const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+            dirLight.position.set(100, 150, 50);
             dirLight.castShadow = true;
             scene.add(dirLight);
 
-            const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
-            scene.add(ambientLight);
+            // Rendu graphique
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            renderer.shadowMap.enabled = true;
+            container.appendChild(renderer.domElement);
 
-            // Création de l'avatar temporaire (une capsule métrique de 1.75m de haut)
-            const avatarGeo = new THREE.CapsuleGeometry(0.3, 1.15, 4, 8);
-            const avatarMat = new THREE.MeshStandardMaterial({ color: 0x2980b9 });
-            avatar = new THREE.Mesh(avatarGeo, avatarMat);
-            avatar.position.set(0, 5, 0); // Position temporaire en hauteur avant calcul du sol
-            avatar.castShadow = true;
-            scene.add(avatar);
+            // Création de l'avatar (Sphère bleue de repère)
+            const avatarGeo = new THREE.SphereGeometry(2, 32, 32);
+            const avatarMat = new THREE.MeshStandardMaterial({ color: 0x007bff, roughness: 0.4 });
+            avatarMesh = new THREE.Mesh(avatarGeo, avatarMat);
+            avatarMesh.castShadow = true;
+            scene.add(avatarMesh);
 
-            // Charger les données géographiques
+            // Chargement du terrain et du parcours
             chargerTerrainEtParcours();
 
-            // Gestion du redimensionnement de l'écran du smartphone
+            // Gestion du redimensionnement de la fenêtre
             window.addEventListener('resize', onWindowResize);
             
-            // Lancer la boucle d'animation
-            animate();
+            // Écouteur de touche (Espace) pour mettre en pause / lecture
+            window.addEventListener('keydown', (e) => {
+                if (e.code === 'Space') {
+                    estEnMarche = !estEnMarche;
+                }
+            });
         }
 
-        // ==========================================
-        // 3. CHARGEMENT ET CONVERSION DES DONNÉES SIG
-        // ==========================================
+        // 2. CHARGEMENT DES FICHIERS (TERRAIN + GEOJSON DE SECOURS)
         function chargerTerrainEtParcours() {
             const textureLoader = new THREE.TextureLoader();
-
-            // Chargement des images asynchrones
-            const textureSatellite = textureLoader.load(CONFIG.satelliteUrl);
-            const textureMNT = textureLoader.load(CONFIG.heightmapUrl);
-
-            // Configuration des filtres pour éviter le flou de texture
-            textureSatellite.generateMipmaps = true;
-            textureSatellite.minFilter = THREE.LinearMipmapLinearFilter;
-
-            // Création du relief planaire métrique
-            // 256x256 subdivisions offrent un excellent compromis géométrique/performance sur mobile
-            const terrainGeo = new THREE.PlaneGeometry(CONFIG.terrainLargeurX, CONFIG.terrainLongueurZ, 256, 256);
             
+            // Chargement des images avec gestion des erreurs de casse ou de chemin
+            const textureSatellite = textureLoader.load(CONFIG.satelliteUrl, undefined, undefined, () => {
+                console.warn("Impossible de charger le fichier satellite. Utilisation d'une couleur unie.");
+            });
+            const textureMNT = textureLoader.load(CONFIG.heightmapUrl, undefined, undefined, () => {
+                console.warn("Impossible de charger la heightmap. Le terrain restera plat.");
+            });
+
+            // Géométrie du relief
+            const terrainGeo = new THREE.PlaneGeometry(CONFIG.terrainLargeurX, CONFIG.terrainLongueurZ, 128, 128);
             const terrainMat = new THREE.MeshStandardMaterial({
                 map: textureSatellite,
                 displacementMap: textureMNT,
@@ -181,48 +152,102 @@
             });
 
             terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
-            
-            // Pivotement du plan pour que le sol soit horizontal (Axe X / Z)
-            terrainMesh.rotation.x = -Math.PI / 2;
+            terrainMesh.rotation.x = -Math.PI / 2; // Coucher le plan horizontalement
             terrainMesh.receiveShadow = true;
             scene.add(terrainMesh);
 
-            // Chargement et traitement du fichier GeoJSON métrique (UTM / Lambert)
+            // Tentative de chargement du GeoJSON
             fetch(CONFIG.geojsonUrl)
-                .then(response => response.json())
-                .then(geoJsonData => {
-                    // Extraction de la LineString (on suppose un parcours linéaire unique)
-                    const coordonneesBrutesUTM = geoJsonData.features[0].geometry.coordinates;
-                    
-                    // Application stricte de la formule de changement de repère métrique centré
-                    pointsParcours = coordonneesBrutesUTM.map(coord => {
-                        const utmX = coord[0];
-                        const utmY = coord[1];
-
-                        // Centrage par rapport au coin Sud-Ouest de l'image (0,0 dans Three.js)
-                        // Note : Dans Three.js l'axe horizontal est X, l'axe de profondeur au sol est Z
-                        const localX = utmX - CONFIG.utmOrigineX - (CONFIG.terrainLargeurX / 2);
-                        const localZ = -(utmY - CONFIG.utmOrigineY - (CONFIG.terrainLongueurZ / 2));
-
-                        return new THREE.Vector3(localX, 0, localZ);
-                    });
-
-                    // Placer l'avatar au point initial du parcours
-                    if(pointsParcours.length > 0) {
-                        positionAvatar3D.copy(pointsParcours[0]);
-                        ajusterAltitudeAvatar();
-                    }
+                .then(response => {
+                    if (!response.ok) throw new Error("Fichier GeoJSON introuvable ou inaccessible");
+                    return response.json();
                 })
-                .catch(err => console.error("Erreur d'importation du GeoJSON : ", err));
+                .then(data => {
+                    extrairePointsGeoJSON(data);
+                })
+                .catch(erreur => {
+                    console.warn(erreur.message + " -> Activation du tracé de secours automatique.");
+                    genererParcoursDeSecours();
+                });
         }
 
-        // Fonction pour estimer la hauteur de l'avatar (en attendant la lecture des pixels du MNT)
-        function ajusterAltitudeAvatar() {
-            // Dans ce script simple, on maintient l'avatar stable. Pour une précision absolue au sol,
-            // une lecture de la hauteur locale du mesh via Raycasting est appliquée ici.
-            const raycaster = new THREE.Raycaster(
-                new THREE.Vector3(positionAvatar3D.x, CONFIG.altitudeMaxY + 10, positionAvatar3D.z),
-                new THREE.Vector3(0, -1, 0)
-            );
-            const intersections = raycaster.intersectObject(terrainMesh);
-            if (intersections.length > 0) {
+        // 3. EXTRACTION DES COORDONNÉES GEOJSON
+        function extrairePointsGeoJSON(geojsonData) {
+            pointsParcours = [];
+            try {
+                // Recherche des coordonnées dans la structure standard GeoJSON
+                const coordinates = geojsonData.features[0].geometry.coordinates;
+                coordinates.forEach(coord => {
+                    // Mapping simple : Longitude -> X, Latitude -> Z
+                    // Note : Un ajustement d'échelle local (Mercator) peut être requis selon vos coordonnées
+                    let x = (coord[0] % 1) * CONFIG.terrainLargeurX * 10; 
+                    let z = -(coord[1] % 1) * CONFIG.terrainLongueurZ * 10;
+                    pointsParcours.push(new THREE.Vector3(x, 0, z));
+                });
+                
+                initialiserPositionAvatar();
+            } catch (e) {
+                console.error("Erreur de formatage du fichier GeoJSON. Génération du tracé de secours.");
+                genererParcoursDeSecours();
+            }
+        }
+
+        // 4. PARCOURS DE SECOURS (Si aucun fichier GeoJSON n'est fonctionnel)
+        function genererParcoursDeSecours() {
+            pointsParcours = [];
+            // Crée une ligne droite fictive traversant le terrain de part en part
+            for (let i = 0; i < 100; i++) {
+                let z = (CONFIG.terrainLongueurZ / 2) - (i * (CONFIG.terrainLongueurZ / 100));
+                pointsParcours.push(new THREE.Vector3(0, 0, z));
+            }
+            initialiserPositionAvatar();
+        }
+
+        function initialiserPositionAvatar() {
+            if (pointsParcours.length > 0) {
+                avatarMesh.position.copy(pointsParcours[0]);
+                camera.position.set(pointsParcours[0].x, pointsParcours[0].y + 15, pointsParcours[0].z + 40);
+                estEnMarche = true; // Démarre automatiquement après l'initialisation
+            }
+        }
+
+        // 5. BOUCLE D'ANIMATION ET MISE À JOUR
+        function animate() {
+            requestAnimationFrame(animate);
+
+            if (estEnMarche && pointsParcours.length > 0) {
+                const cible = pointsParcours[indexPositionActuelle];
+                
+                // Déplacement progressif vers le point suivant
+                avatarMesh.position.lerp(cible, 0.05);
+
+                // Suivi de la caméra derrière l'avatar
+                camera.position.x = avatarMesh.position.x;
+                camera.position.z = avatarMesh.position.z + 50;
+                camera.position.y = avatarMesh.position.y + 20;
+                camera.lookAt(avatarMesh.position);
+
+                // Passage au point suivant si on est assez proche
+                if (avatarMesh.position.distanceTo(cible) < 1.0) {
+                    if (indexPositionActuelle < pointsParcours.length - 1) {
+                        indexPositionActuelle++;
+                    } else {
+                        estEnMarche = false; // Fin du parcours atteint
+                        console.log("Parcours terminé !");
+                    }
+                }
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // 6. GESTIONNAIRE DE CLIC SÉCURISÉ SUR LE BOUTON
+        document.getElementById('start-btn').addEventListener('click', () => {
+            console.log("Clic d'initialisation détecté.");
+            
